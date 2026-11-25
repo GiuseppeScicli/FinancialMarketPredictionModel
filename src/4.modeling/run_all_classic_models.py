@@ -1,5 +1,7 @@
+import argparse
 import csv
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -10,8 +12,6 @@ BASE_DIR = Path(__file__).resolve().parent / "classic_ML_model"
 
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
-
-import split_data as split_data_module # type: ignore
 
 # Set to False to exclude a model from the run.
 INCLUDE_NULL_MODEL = True
@@ -92,13 +92,13 @@ def run_python_script(script_path: Path):
     )
 
 
-def read_performance_file(model_directory: Path) -> dict:
+def read_performance_file(model_directory: Path, split_data_module) -> dict:
     performance_path = split_data_module.get_model_output_dir(model_directory.name) / "performance.json"
     with open(performance_path, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
-def get_dataset_sizes() -> dict:
+def get_dataset_sizes(split_data_module) -> dict:
     return {
         "training": len(split_data_module.X_train),
         "validation": len(split_data_module.X_validation),
@@ -123,22 +123,33 @@ def validate_enabled_model_dependencies(enabled_model_runs: list[dict]):
         raise ValueError(f"Invalid model configuration: {details}.")
 
 
-def save_summary(results: list[dict]):
+def save_summary(results: list[dict], split_data_module, selection_metric: str = "validation_accuracy"):
     RESULTS_DIR = split_data_module.ORCHESTRATOR_RESULTS_DIR
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    ranking = sorted(results, key=lambda item: item["test_accuracy"], reverse=True)
-    best_accuracy = ranking[0]["test_accuracy"]
+    ranking = sorted(
+        results,
+        key=lambda item: (
+            item.get(selection_metric) is not None,
+            item.get(selection_metric) if item.get(selection_metric) is not None else -1.0,
+            item["test_accuracy"],
+        ),
+        reverse=True,
+    )
+    best_model_entry = ranking[0]
+    best_accuracy = best_model_entry["test_accuracy"]
     tied_best_models = [item["model"] for item in ranking if item["test_accuracy"] == best_accuracy]
-    dataset_sizes = get_dataset_sizes()
+    dataset_sizes = get_dataset_sizes(split_data_module)
 
     summary = {
         "metric": "accuracy",
+        "selection_metric": selection_metric,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "dataset_sizes": dataset_sizes,
         "execution_order": [item["model"] for item in results],
         "ranking": ranking,
-        "best_model": ranking[0]["model"],
+        "best_model": best_model_entry["model"],
+        "best_validation_accuracy": best_model_entry.get("validation_accuracy"),
         "best_accuracy": best_accuracy,
         "tied_best_models": tied_best_models,
     }
@@ -164,7 +175,7 @@ def save_summary(results: list[dict]):
     return summary
 
 
-def print_summary(summary: dict):
+def print_summary(summary: dict, split_data_module):
     RESULTS_DIR = split_data_module.ORCHESTRATOR_RESULTS_DIR
     dataset_sizes = summary["dataset_sizes"]
     print(
@@ -173,7 +184,7 @@ def print_summary(summary: dict):
         f"validation={dataset_sizes['validation']} | "
         f"test={dataset_sizes['test']}"
     )
-    print("\n=== Accuracy Summary ===")
+    print(f"\n=== Accuracy Summary (ranked by {summary.get('selection_metric', 'validation_accuracy')}) ===")
     for index, item in enumerate(summary["ranking"], start=1):
         validation_accuracy = item.get("validation_accuracy")
         validation_label = (
@@ -187,8 +198,8 @@ def print_summary(summary: dict):
 
     if len(summary["tied_best_models"]) == 1:
         print(
-            f"\nBest model by accuracy: {summary['best_model']} "
-            f"({summary['best_accuracy']:.6f})"
+            f"\nSelected best model: {summary['best_model']} "
+            f"(test_accuracy={summary['best_accuracy']:.6f})"
         )
     else:
         tied_models = ", ".join(summary["tied_best_models"])
@@ -199,7 +210,30 @@ def print_summary(summary: dict):
     print(f"Summary saved in: {RESULTS_DIR}")
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run the classical ML pipeline for a given sector.")
+    parser.add_argument(
+        "--sector",
+        type=str,
+        default=None,
+        help="Sector code (1..11), comma-separated list, or 'all'. Overrides SECTOR_FILTER.",
+    )
+    parser.add_argument(
+        "--selection-metric",
+        choices=["validation_accuracy", "test_accuracy"],
+        default="validation_accuracy",
+        help="Metric used to rank models in model_comparison.json (default: validation_accuracy).",
+    )
+    return parser.parse_args()
+
+
 def main():
+    args = parse_args()
+    if args.sector is not None:
+        os.environ["FM_SECTOR_FILTER"] = args.sector
+
+    import split_data as split_data_module  # type: ignore
+
     results = []
     enabled_model_runs = [model_run for model_run in MODEL_RUNS if model_run["enabled"]]
 
@@ -211,10 +245,10 @@ def main():
     for model_run in enabled_model_runs:
         for step_name in model_run["steps"]:
             run_python_script(model_run["directory"] / step_name)
-        results.append(read_performance_file(model_run["directory"]))
+        results.append(read_performance_file(model_run["directory"], split_data_module))
 
-    summary = save_summary(results)
-    print_summary(summary)
+    summary = save_summary(results, split_data_module, selection_metric=args.selection_metric)
+    print_summary(summary, split_data_module)
 
 
 if __name__ == "__main__":

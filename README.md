@@ -1,250 +1,144 @@
-# BusinessAnalyticsProjectWork
+# Financial Market Prediction Pipeline
 
-End-to-end pipeline for building a weekly multi-modal dataset for one-week-ahead stock direction prediction (`t+1`) by combining:
+End-to-end multimodal machine learning pipeline developed in a 4-person team to forecast **one-week-ahead stock price direction (`t+1`)** across **110 companies (top 10 per GICS sector, 2021–2026)** by integrating:
 
-- market data from Yahoo Finance;
-- company fundamentals from Financial Modeling Prep;
-- financial news from Alpaca;
-- NLP features derived from FinBERT.
+- **Market prices & technical indicators** (Yahoo Finance, aggregated to `WeekEndingFriday`)
+- **Point-in-time company fundamentals** (Financial Modeling Prep quarterly statements & ratios)
+- **Financial news & NLP signals** (268,605 Alpaca articles scored with Hugging Face **FinBERT** and **RoBERTa**)
+- **Sector-level ML & Deep Learning benchmarks** (Lasso Logistic, Logistic Regression, Random Forest, XGBoost, PyTorch MLP vs. Null / Always-Up / Always-Down baselines)
 
-The repository includes both the operational pipeline used to generate the final datasets and exploratory material, reports, and saved modeling artifacts.
+> **Branch note**: The untouched original university-submission snapshot is preserved on branch [`archive/original-team-version`](../../tree/archive/original-team-version). `main` adds a leak-free validation-selected evaluation runner, selection-bias & calibration diagnostics, CLI sector filtering, automated unit tests, and visual reporting without altering saved model artifacts.
 
-## Project goal
+---
 
-The goal is to build a weekly panel dataset on a universe of **110 companies** selected as the **top 10 companies in each of 11 sectors**, with an analysis window starting from **2021-01-01**, to predict the binary target:
+## Multimodal Data & Engineering Highlights
 
-`AdjClosePrice_t+1_Up = 1` if the next week's adjusted price is higher than the current week's adjusted price, otherwise `0`.
+- **Survivorship- and look-ahead-aware universe**: Top 10 companies per GICS sector ranked by historical market capitalization as of **2021-01-04** (`11 sectors × 10 tickers = 110 firms`), excluding the 2020 COVID shock.
+- **News quality recovery at scale**: Out of **268,605** raw Alpaca articles, **45.9% (123,378)** had empty summaries and **11,440** had truncated/low-quality text; deterministic headline fallback and persistent FinBERT caching recovered 100% coverage for weekly NLP aggregation.
+- **Strict temporal split (zero random shuffling)**:
+  - **Train**: `2021–2024` (with ticker/year-stratified class balancing on training folds only)
+  - **Validation**: `2025` (hyperparameter tuning & model selection)
+  - **Out-of-Sample Test**: `2026` (`n = 870` company-week observations across 11 sectors)
 
-## Current repository status
+![Apple Market and News Dashboard](src/7.visualizationsForSlides/outputs/aapl_market_news_dashboard.png)
 
-The most coherent and reusable parts of the codebase today are:
+![News Summary Quality Recovery](src/7.visualizationsForSlides/outputs/news_summary_quality_story.png)
 
-- `src/config.py`: central path configuration.
-- `src/1.dataExtraction/`: price and fundamentals dataset construction.
-- `src/2.newsExtraction/`: news maintenance, text analysis, and weekly aggregation.
-- `src/4.modeling/`: classical supervised modeling pipeline.
-- `src/6.evaluation/`: support scripts for evaluation and sector-level predictions.
+![Sector Distribution Before and After Cleaning](src/7.visualizationsForSlides/outputs/sector_distribution_before_after_modeling.png)
 
-The following folders mainly contain experimental or support material:
+---
 
-- `notebooks/`
-- `src/3.modeling_news/`
-- `src/5.relationalDatabase/`
-- `reports/`
+## Out-of-Sample Evaluation (2026) & Selection-Bias Audit
 
-## Main structure
+A key methodological upgrade in `src/6.evaluation/evaluate_all_sectors.py` replaces test-set model picking with **strict validation-based model selection (2025)**, eliminating data snooping and exposing both regime shift and probability miscalibration across the 11 GICS sectors.
+
+### Validation-Selected Results per Sector (`n = 870` test observations)
+
+| GICS Sector | Selected Model (Val 2025) | Val Acc (2025) | Test Acc (2026) | 95% CI | Null Baseline | Δ vs. Null | Saved-Pred ROC-AUC |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Financial Services** | `neural_network` | 60.7% | **55.2%** | `[44.7%, 65.6%]` | 43.7% | **+11.5 pp** | 0.557 |
+| **Technology** | `neural_network` | 55.2% | **53.8%** | `[45.3%, 62.3%]` | 46.2% | **+7.6 pp** | 0.559 |
+| **Real Estate** | `neural_network` | 61.8% | 43.5% | `[23.2%, 63.7%]` | 39.1% | **+4.3 pp** | 0.587 |
+| **Healthcare** | `neural_network` | 58.7% | **59.1%** | `[50.1%, 68.1%]` | 55.7% | **+3.5 pp** | 0.545 |
+| **Consumer Cyclical** | `neural_network` | 57.2% | 47.8% | `[38.6%, 57.0%]` | 45.1% | **+2.7 pp** | 0.519 |
+| **Industrials** | `neural_network` | 56.1% | **58.8%** | `[48.4%, 69.3%]` | 57.6% | **+1.2 pp** | 0.570 |
+| Communication Services | `xgboost` | 56.8% | 44.3% | `[34.9%, 53.8%]` | 46.2% | -1.9 pp | 0.488 |
+| Basic Materials | `neural_network` | 63.4% | 44.1% | `[31.4%, 56.7%]` | 62.7% | -18.6 pp | 0.436 |
+| Consumer Defensive | `neural_network` | 55.9% | 44.8% | `[32.0%, 57.6%]` | 65.5% | -20.7 pp | 0.597 |
+| Utilities | `neural_network` | 67.9% | 39.1% | `[19.2%, 59.1%]` | 60.9% | -21.7 pp | 0.373 |
+| Energy | `neural_network` | 64.5% | 24.6% | `[14.5%, 34.8%]` | 79.7% | -55.1 pp | **0.696** |
+
+![Sector Performance Benchmark](reports/figures/01_sector_performance_benchmark.png)
+
+![Model x Sector Validation and Test Heatmaps](reports/figures/02_model_sector_heatmap.png)
+
+![Selection Bias Audit and Confidence Calibration](reports/figures/03_selection_bias_and_confidence.png)
+
+### Key Quantitative Takeaways
+
+1. **Out-of-sample edge in liquid growth & financial sectors**: Validation-selected models beat the `null_model` baseline in **6 of 11 sectors**, led by Financial Services (`+11.5 pp`), Technology (`+7.6 pp`), Healthcare (`59.1%` acc, `F1 = 0.697`), and Industrials (`58.8%` acc, `F1 = 0.679`).
+2. **Prior shift vs. ranking power (Energy case study)**: In 2026, Energy experienced an extreme upward drift (`79.7%` up-weeks). Models trained on class-balanced 2021–2024 data suffered severe threshold mismatch (`24.6%–31.9%` accuracy), yet still achieved **`0.696` ROC-AUC** and **`57.3%` balanced accuracy** — proving signal existed in probability ranking even when the fixed `0.50` cutoff failed.
+3. **Quantifying test-set selection bias**: Choosing each sector's winner by test accuracy instead of validation accuracy inflates pooled accuracy by **`+4.02 pp`** (`52.99%` oracle vs. `48.97%` strict validation-selected across `n = 870`).
+4. **Overconfidence under regime shift**: Realized accuracy decreases monotonically as raw predicted confidence rises (`53.0%` at `p >= 0.50` → `37.5%` at `p >= 0.60`), demonstrating that post-hoc calibration (Platt/isotonic scaling) and regime conditioning are required before position sizing.
+
+---
+
+## Repository Structure
 
 ```text
-.
-|-- data/
-|   |-- dataExtraction/
-|   |-- newsExtraction/
-|   `-- modeling/
-|-- notebooks/
-|-- reports/
-|-- src/
-|   |-- config.py
-|   |-- 1.dataExtraction/
-|   |-- 2.newsExtraction/
-|   |-- 3.modeling_news/
-|   |-- 4.modeling/
-|   |-- 5.relationalDatabase/
-|   `-- 6.evaluation/
-|-- requirements.txt
-`-- README.md
+FinancialMarketPredictionModel/
+├── data/
+│   ├── dataExtraction/                 # Enterprises, weekly prices, fundamentals, merged panel
+│   ├── newsExtraction/                 # Alpaca articles, FinBERT cache, weekly NLP features, Granger tables
+│   └── modeling/                       # Final cleaned modeling panel (modeling.csv)
+├── src/
+│   ├── config.py                       # Centralized project paths
+│   ├── 1.dataExtraction/               # Universe selection, Yahoo Finance & FMP fundamentals ETL
+│   ├── 2.newsExtraction/               # Alpaca news maintenance, FinBERT/RoBERTa scoring & weekly aggregation
+│   ├── 3.modeling_news/                # Standalone NLP benchmarks & VAR/Granger causality analysis
+│   ├── 4.modeling/                     # Temporal splitters & sector-level classical/DL orchestrator
+│   ├── 5.relationalDatabase/           # PostgreSQL relational schema, ER diagram & catalog loader
+│   ├── 6.evaluation/                   # Unified validation-based evaluation (`evaluate_all_sectors.py`) + sector outputs
+│   └── 7.visualizationsForSlides/      # Exploratory & presentation dashboards
+├── reports/
+│   ├── figures/                        # Generated cross-sector evaluation & calibration figures
+│   ├── business_understanding.md
+│   ├── data_understanding.md
+│   ├── data_preparation.md
+│   ├── modeling.md
+│   ├── evaluation.md
+│   └── project_code_guide.md
+├── tests/
+│   └── test_pipeline.py                # Automated tests (temporal splits, anti-leakage, val-based selection)
+├── requirements.txt
+└── README.md
 ```
 
-## Data pipeline
+---
 
-### 1. Data extraction
+## Setup & Usage
 
-Entry point: `src/1.dataExtraction/rundataExtraction.py`
+### 1. Environment
 
-Flow:
-
-1. build the company universe using FMP and rank firms by historical market cap near `2021-01-04`;
-2. download daily prices with `yfinance` and aggregate them to the weekly `WeekEndingFriday` calendar;
-3. download quarterly financial statements from FMP;
-4. transform them into fundamental features and lagged variables;
-5. build the final merged price + fundamentals dataset.
-
-Main outputs:
-
-- `data/dataExtraction/enterprises.csv`
-- `data/dataExtraction/companySelectionUniverse.csv`
-- `data/dataExtraction/allPriceData.csv`
-- `data/dataExtraction/financialsDataRaw.csv`
-- `data/dataExtraction/financialsData.csv`
-- `data/dataExtraction/fulldata.csv`
-
-### 2. News extraction and aggregation
-
-Full entry point: `src/2.newsExtraction/runFullPipeline.py`
-
-This runner executes:
-
-1. `src/1.dataExtraction/rundataExtraction.py`
-2. `src/2.newsExtraction/pipeline/3.newsMaintenance.py`
-3. `src/2.newsExtraction/pipeline/4.textAnalysis.py`
-4. `src/2.newsExtraction/pipeline/5.weeklyNewsAggregation.py`
-
-Important operational notes:
-
-- `3.newsMaintenance.py` can also initialize `newsArticles.csv` from scratch if the file does not exist.
-- `1.newsDataGathering.py` and `2.missingSummaryImputation.py` are still available as standalone utilities, but the current workflow relies mainly on `3.newsMaintenance.py`.
-- `4.textAnalysis.py` works at article level and uses a persistent cache in `textAnalysisCache.csv`.
-- `5.weeklyNewsAggregation.py` aligns news features to the `fulldata.csv` calendar, creates the final merged dataset, and produces the modeling dataset.
-
-Main outputs:
-
-- `data/newsExtraction/raw_news_data/*.csv`
-- `data/newsExtraction/newsArticles.csv`
-- `data/newsExtraction/textAnalysisCache.csv`
-- `data/newsExtraction/textAnalysis.csv`
-- `data/newsExtraction/textAnalysisWeekly.csv`
-- `data/dataExtraction/fulldata_with_news.csv`
-- `data/modeling/modeling.csv`
-
-### 3. Modeling
-
-Entry point: `src/4.modeling/run_all_classic_models.py`
-
-The pipeline compares several classification models:
-
-- `null_model`
-- `always_zero_model`
-- `always_one_model`
-- `lasso_model`
-- `logistic_regression`
-- `random_forest`
-- `XGBoost`
-- `neural network`
-
-The current temporal split is:
-
-- `2021-2024`: training
-- `2025`: validation
-- `2026`: test
-
-The sector used by the pipeline is controlled in `src/4.modeling/classic_ML_model/split_data.py` through the `SECTOR_FILTER` constant.
-
-Artifacts are saved under `src/4.modeling/classic_ML_model/<sector>/...`, including:
-
-- trained models;
-- `best_params.json`;
-- `performance.json`;
-- `orchestrator_results/model_comparison.json`;
-- `orchestrator_results/model_comparison.csv`.
-
-## Requirements
-
-- Python **3.11** recommended
-- Windows + PowerShell is the most consistent setup with the current repository
-- internet access for downloads from FMP, Yahoo Finance, and Alpaca
-- local cache for the Hugging Face models required by the text analysis step
-
-## Environment setup
-
-There is no `scripts/bootstrap_venv.ps1` script in the repository: the actual setup is currently manual.
-
-From the project root:
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+```bash
+python -m venv .venv
+.venv\Scripts\activate      # Windows
+# source .venv/bin/activate # Linux / macOS
+pip install -r requirements.txt
 ```
 
-For GPU support on Windows, `requirements.txt` also documents the alternative installation path using the official PyTorch CUDA wheels.
+### 2. Run Unified Cross-Sector Evaluation & Figures (Fast — uses saved artifacts)
 
-## Credentials and external services
-
-### Financial Modeling Prep
-
-Used by the scripts under `src/1.dataExtraction/pipeline/`.
-
-The scripts read the key from the environment:
-
-```powershell
-$env:FMP_API_KEY="..."
+```bash
+python src/6.evaluation/evaluate_all_sectors.py
 ```
 
-### Alpaca News API
+Generates `best_models_summary_validation.csv`, `model_sector_matrix.csv`, `out_of_sample_diagnostics.csv`, and all PNG charts in `reports/figures/` in a few seconds without retraining.
 
-Used by the news scripts. The supported environment variables include at least:
+### 3. Run Automated Tests
 
-```powershell
-$env:ALPACA_API_KEY="..."
-$env:ALPACA_SECRET_KEY="..."
+```bash
+python -m unittest discover -s tests -v
 ```
 
-Useful optional variables:
+### 4. Re-run Heavy Pipeline Stages (Optional)
 
-- `NEWS_IMPORT_START`
-- `NEWS_IMPORT_END`
-- `NEWS_IMPORT_WINDOW_DAYS`
-- `NEWS_IMPORT_TICKER_OFFSET`
-- `NEWS_IMPORT_TICKER_LIMIT`
-- `NEWS_MAINTENANCE_TICKER`
+Requires environment variables `FMP_API_KEY`, `ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, and locally cached Hugging Face models (`ProsusAI/finbert`, `SamLowe/roberta-base-go_emotions`):
 
-### Hugging Face / NLP models
+```bash
+# Prices & fundamentals
+python src/1.dataExtraction/rundataExtraction.py
 
-`src/2.newsExtraction/pipeline/4.textAnalysis.py` forces offline mode and uses `local_files_only=True`, so the required models must already be available in the local cache. The code currently uses:
+# Full data + news + NLP weekly aggregation
+python src/2.newsExtraction/runFullPipeline.py
 
-- `ProsusAI/finbert`
-- `SamLowe/roberta-base-go_emotions`
-- `facebook/bart-large-mnli` only if zero-shot classification is enabled
-
-If these models have not already been downloaded, the text analysis step will fail.
-
-## Main commands
-
-### Rebuild prices and fundamentals only
-
-```powershell
-.\.venv\Scripts\python.exe src\1.dataExtraction\rundataExtraction.py
+# Train & evaluate classical/DL models for a specific sector (e.g., 10 = Technology)
+python src/4.modeling/run_all_classic_models.py --sector 10 --selection-metric validation_accuracy
 ```
 
-### Run the full data + news + modeling-dataset pipeline
+---
 
-```powershell
-.\.venv\Scripts\python.exe src\2.newsExtraction\runFullPipeline.py
-```
+## Limitations & Next Steps
 
-### Run the classical modeling pipeline
-
-```powershell
-.\.venv\Scripts\python.exe src\4.modeling\run_all_classic_models.py
-```
-
-Before running the modeling pipeline, make sure that `data/modeling/modeling.csv` exists and that `SECTOR_FILTER` is set to the desired sector.
-
-## Key datasets
-
-| File | Content |
-| --- | --- |
-| `data/dataExtraction/enterprises.csv` | final selected company universe |
-| `data/dataExtraction/allPriceData.csv` | weekly prices and technical features |
-| `data/dataExtraction/financialsData.csv` | weekly aligned fundamental features |
-| `data/dataExtraction/fulldata.csv` | final merged price + fundamentals dataset |
-| `data/newsExtraction/newsArticles.csv` | article-level news dataset |
-| `data/newsExtraction/textAnalysis.csv` | article-level NLP metrics |
-| `data/newsExtraction/textAnalysisWeekly.csv` | weekly aggregated news features by `Ticker` and `WeekEndingFriday` |
-| `data/dataExtraction/fulldata_with_news.csv` | `fulldata.csv` enriched with news features |
-| `data/modeling/modeling.csv` | final cleaned dataset for ML models |
-
-## Additional documentation
-
-For methodology details and code notes:
-
-- `reports/business_understanding.md`
-- `reports/modeling.md`
-- `reports/project_code_guide.md`
-- `reports/evaluation.md`
-
-## Known limitations
-
-- part of the repository still contains exported notebooks, legacy scripts, and experimental artifacts;
-- the news pipeline depends on local availability of the Hugging Face models;
-- the classical modeling pipeline requires an explicit change to `SECTOR_FILTER` to switch sectors.
+- **Weekly panel missingness**: Strict complete-case dropping removes `41.1%` of raw company-week rows (`12,446` rows), disproportionately affecting lower-news-coverage sectors (`Utilities`, `Real Estate`).
+- **Next steps**: Expanding-window rolling retraining across 2025–2026, post-hoc probability calibration (Platt/isotonic), regime-aware thresholding, and transaction-cost-adjusted long/short portfolio backtesting.

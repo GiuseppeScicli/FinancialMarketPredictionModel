@@ -143,3 +143,12 @@ In termini pratici, `src/6.evaluation` implementa il seguente flusso:
 6. si esportano le predizioni finali per ticker e settimana.
 
 Questa organizzazione mantiene separati modeling ed evaluation, ma li collega in modo coerente: la fase di evaluation non introduce nuove scelte arbitrarie, bensì riusa risultati, feature selection e artefatti salvati nella fase precedente per produrre una verifica finale out-of-sample a livello settoriale.
+
+## Valutazione unificata senza data snooping (`evaluate_all_sectors.py`)
+
+Poiché gli script per-settore originali (`best_model.py`) ordinavano i candidati usando `test_accuracy`, è stato aggiunto un runner centralizzato (`src/6.evaluation/evaluate_all_sectors.py`) che esegue una valutazione rigorosamente **leak-free** sugli artefatti salvati, senza riaddestrare i modelli:
+
+- seleziona il modello vincente di ciascun settore esclusivamente tramite **`validation_accuracy` (2025)**;
+- confronta le performance out-of-sample (2026) con `null_model`, `always_one` e con la selezione oracle su test (quantificando un **selection-bias gap di +4.02 pp**: `52.99%` oracle vs `48.97%` validation-selected su `n = 870` osservazioni);
+- calcola metriche complete per settore (`ROC-AUC`, `Balanced Accuracy`, `F1`, `Brier Score`) e verifica la calibrazione delle probabilità predette;
+- esporta `best_models_summary_validation.csv`, `model_sector_matrix.csv`, `out_of_sample_diagnostics.csv` e i 3 grafici in `reports/figures/`.

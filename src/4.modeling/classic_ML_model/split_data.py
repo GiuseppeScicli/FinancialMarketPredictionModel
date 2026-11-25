@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import sys
 
 import numpy as np
@@ -27,7 +28,22 @@ SECTOR_CODE_TO_NAME = {
     10: "Technology",
     11: "Utilities",
 }
-SECTOR_FILTER = 1
+
+
+def _parse_sector_filter_env(default_value: int = 1):
+    """Allow overriding SECTOR_FILTER via the FM_SECTOR_FILTER env var (e.g. '10', 'all', '1,3,10')."""
+    raw = os.environ.get("FM_SECTOR_FILTER")
+    if raw is None or not raw.strip():
+        return default_value
+    cleaned = raw.strip().lower()
+    if cleaned in {"all", "none"}:
+        return None
+    if "," in cleaned:
+        return [int(part.strip()) for part in cleaned.split(",") if part.strip()]
+    return int(cleaned)
+
+
+SECTOR_FILTER = _parse_sector_filter_env(default_value=1)
 # Esempi:
 # SECTOR_FILTER = 10          -> usa solo il settore con codice 10
 # SECTOR_FILTER = [3, 10, 11] -> usa solo questi settori
