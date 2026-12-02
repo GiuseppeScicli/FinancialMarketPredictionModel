@@ -20,3 +20,6 @@ __pycache__/
 
 Thumbs.db
 .DS_Store
+
+# GitHub social preview image (uploaded manually, not versioned)
+reports/figures/social_preview.png
